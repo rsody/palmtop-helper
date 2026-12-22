@@ -1,0 +1,82 @@
+#!/bin/sh
+# Palmtop VNC helper: keeps a phone-shaped virtual display for the app.
+# The app asks for a shape through helper.pl, which writes "orient long short" (points) to the
+# geom file. A change restarts the display in the new shape, but only while a viewer is
+# connected (changing it with nobody connected leaves a dead screen).
+#   lid closed (MacBook shut, on power): the display is always there.
+#   otherwise (lid open, or a desktop Mac): the display exists only while the app is connected,
+#     and the Mac's own screens mirror it for that time. The file ~/.palmtop/nomirror turns this
+#     off: the app then gets the Mac's regular screen.
+# The state file tells the app what is on screen now.
+LONG=1170; SHORT=540      # used until the app asks for something else; pixels are 2x
+DIR="$HOME/.palmtop"; BIN="$DIR/palmtopd"
+viewer() { netstat -an -p tcp | grep '[.]5900 ' | grep -q ESTABLISHED; }
+appseen() { [ -n "$(find "$DIR/seen" -mtime -15s 2>/dev/null)" ]; }   # helper.pl touches it on every request
+hidpi() { /bin/sh "$DIR/hidpi.sh" "$1" "$2"; }
+trim() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000000 ] && tail -c 200000 "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
+num() { case "$1" in ''|*[!0-9]*) echo "$2";; *) if [ "$1" -ge "$3" ] && [ "$1" -le "$4" ]; then echo "$1"; else echo "$2"; fi;; esac; }
+readgeom() {
+  set -- $(cat "$DIR/geom" 2>/dev/null)
+  o=$1; [ "$o" = portrait ] || o=landscape
+  l=$(num "$2" $LONG 600 1800); s=$(num "$3" $SHORT 360 900)
+  want="$o $l $s"
+  if [ $o = portrait ]; then W=$s; H=$l; else W=$l; H=$s; fi
+}
+last=""
+state() {
+  new="orient=$1 w=$2 h=$3 lid=$4 ready=$5"
+  [ "$new" = "$last" ] && return
+  echo "$new" > "$DIR/state.tmp" && mv "$DIR/state.tmp" "$DIR/state"; last=$new
+}
+[ -f "$DIR/geom" ] || echo "landscape $LONG $SHORT" > "$DIR/geom"
+pid=""; cur=""; lid=""; n=0; CO=landscape; CW=0; CH=0; hok=0; idle=0
+# A display left running by an earlier copy of this script is kept as it is, so restarting the
+# script does not blank the screen.
+pkill -f "$DIR/helper.pl" 2>/dev/null
+old=$(pgrep -f "$BIN display [0-9]" | head -1)
+if [ -n "$old" ]; then
+  set -- $(ps -o args= -p "$old")
+  pid=$old; CW=$3; CH=$4
+  if [ "$CW" -lt "$CH" ]; then CO=portrait; cur="portrait $CH $CW"; else CO=landscape; cur="landscape $CW $CH"; fi
+fi
+/usr/bin/perl "$DIR/helper.pl" >> "$DIR/helper.log" 2>&1 &
+lpid=$!
+trap 'kill $lpid $pid 2>/dev/null; exit 0' TERM INT
+while :; do
+  if [ $((n % 5)) -eq 0 ]; then
+    ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && lid=closed || lid=open
+    kill -0 $lpid 2>/dev/null || { /usr/bin/perl "$DIR/helper.pl" >> "$DIR/helper.log" 2>&1 & lpid=$!; }
+  fi
+  [ $((n % 600)) -eq 0 ] && { trim "$DIR/run.log"; trim "$DIR/helper.log"; trim "$DIR/client.log"; }
+  n=$((n + 1))
+  readgeom
+  if [ $lid = closed ]; then need=1; word=closed
+  elif [ -f "$DIR/nomirror" ]; then need=0; word=open
+  else
+    # Kept for a few seconds after the viewer goes: the app reconnects when the shape changes.
+    word=mirror
+    if viewer && appseen; then idle=0; else idle=$((idle + 1)); fi
+    if [ $idle -eq 0 ] || { [ -n "$pid" ] && [ $idle -lt 8 ]; }; then need=1; else need=0; fi
+  fi
+  if [ $need = 1 ]; then
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || { [ "$want" != "$cur" ] && viewer; }; then
+      state $o $W $H $word 0
+      [ -n "$pid" ] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+      "$BIN" display $W $H >> "$DIR/run.log" 2>&1 &
+      pid=$!; cur=$want; CO=$o; CW=$W; CH=$H
+      # with nobody connected the screen sleeps and the mode change is always refused (slowly); leave it to the check below
+      hok=0; if viewer; then hidpi $W $H >> "$DIR/run.log" 2>&1 && hok=1; fi
+    fi
+    # macOS drops back to the 1x mode when the screen sleeps (viewer gone), so the mode is checked
+    # again while somebody is connected, not only right after the display is made.
+    if viewer && { [ "$hok" != 1 ] || [ $((n % 3)) -eq 0 ]; }; then
+      out=$(hidpi $CW $CH 2>&1) && hok=1 || hok=0
+      echo "$out" | grep -v " already " | grep . >> "$DIR/run.log"
+    fi
+    state $CO $CW $CH $word 1
+  else
+    [ -n "$pid" ] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=""; cur=""; }
+    state $CO 0 0 $word 0
+  fi
+  sleep 1
+done
