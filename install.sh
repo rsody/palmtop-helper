@@ -21,7 +21,11 @@ curl -fsSL "$BASE/palmtop-helper-$VER.tar.gz" -o "$tmp/h.tgz"
 [ "$(shasum -a 256 "$tmp/h.tgz" | cut -d' ' -f1)" = "$SUM" ] || { say "The download does not match. Nothing was installed." "내려받은 파일이 원본과 다릅니다. 설치하지 않았습니다."; exit 1; }
 
 uid=$(id -u)
-launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+if launchctl print "gui/$uid/$LABEL" >/dev/null 2>&1; then
+  launchctl bootout "gui/$uid/$LABEL" 2>/dev/null || true
+  # stopping takes a moment; starting again before it is done fails
+  i=0; while launchctl print "gui/$uid/$LABEL" >/dev/null 2>&1 && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+fi
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents"
 tar -xzf "$tmp/h.tgz" -C "$DIR"
 chmod 755 "$DIR/palmtopd" "$DIR/watch.sh" "$DIR/hidpi.sh" "$DIR/helper.pl" "$DIR/uninstall.sh"
@@ -38,7 +42,16 @@ cat > "$PL" <<PLIST
 <key>StandardErrorPath</key><string>$DIR/watch.log</string>
 </dict></plist>
 PLIST
-launchctl bootstrap "gui/$uid" "$PL" 2>/dev/null || launchctl load "$PL"
+ok=0
+for i in 1 2 3 4 5; do
+  launchctl bootstrap "gui/$uid" "$PL" 2>/dev/null && { ok=1; break; }
+  launchctl print "gui/$uid/$LABEL" >/dev/null 2>&1 && { ok=1; break; }
+  sleep 1
+done
+if [ $ok != 1 ]; then
+  say "Installed, but the helper could not be started now. It starts at the next login." "설치는 됐지만 지금 바로 켜지 못했습니다. 다음 로그인 때 켜집니다."
+  exit 1
+fi
 
 say "Installed. The helper is running and will start at login." "설치했습니다. 도우미가 실행 중이고, 로그인할 때마다 자동으로 켜집니다."
 if ! netstat -an -p tcp | grep '[.]5900 ' | grep -q LISTEN; then
