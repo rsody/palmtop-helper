@@ -4,8 +4,8 @@
 # It installs into ~/.palmtop for the current user only (no administrator password), and starts
 # at login. Remove it with:  sh ~/.palmtop/uninstall.sh
 set -e
-VER=1.0.0
-SUM=48f2f5e82d168c483d45b099480850ac15f0dc71539ded93ca9b3dd55a38741a
+VER=1.1.1
+SUM=54b2b68da63a806e1db8846f2c1b1a300c383ae33168cfefa12664b45f70afea
 BASE=https://github.com/rsody/palmtop-helper/releases/download/v$VER
 DIR="$HOME/.palmtop"; LABEL=com.hawayoo.palmtop; PL="$HOME/Library/LaunchAgents/$LABEL.plist"
 case "$(defaults read -g AppleLocale 2>/dev/null)" in ko*) KO=1;; *) KO=0;; esac

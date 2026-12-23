@@ -18,7 +18,7 @@ num() { case "$1" in ''|*[!0-9]*) echo "$2";; *) if [ "$1" -ge "$3" ] && [ "$1" 
 readgeom() {
   set -- $(cat "$DIR/geom" 2>/dev/null)
   o=$1; [ "$o" = portrait ] || o=landscape
-  l=$(num "$2" $LONG 600 1800); s=$(num "$3" $SHORT 360 900)
+  l=$(num "$2" $LONG 600 2400); s=$(num "$3" $SHORT 360 900)
   want="$o $l $s"
   if [ $o = portrait ]; then W=$s; H=$l; else W=$l; H=$s; fi
 }
