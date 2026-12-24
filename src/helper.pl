@@ -31,6 +31,9 @@ sub sharing {
     return 0;
 }
 sub seen { if (open(my $o, '>', "$D/seen")) { close $o } }
+# A sleeping display draws nothing, so a newly made screen would stay blank for the app: wake it (at most every 20 s).
+my $woke = 0;
+sub wake { return if time - $woke < 20; $woke = time; system('/usr/bin/caffeinate -u -t 2 >/dev/null 2>&1 &') }
 sub slurp { my $t = ''; if (open(my $f, '<', $_[0])) { local $/; $t = <$f> // ''; close $f } $t =~ s/\s+$//; $t }
 sub put { my ($p, $t) = @_; if (open(my $o, '>', "$p.tmp")) { print $o "$t\n"; close $o; rename "$p.tmp", $p } }
 sub note { print scalar(localtime), " @_\n" }
@@ -74,6 +77,7 @@ sub tick {
 sub handle {
     my ($line, $peer) = @_;
     seen() if $line eq 'state' || $line =~ /^geom /;
+    wake() if $line eq 'state' || $line =~ /^geom /;
     if ($line eq 'state') {
         my $st = slurp("$D/state") || 'orient=landscape w=0 h=0 lid=unknown ready=0';
         return "ok $st ime=" . ime() . " viewers=" . viewers() . " locked=" . locked() . " v=3";

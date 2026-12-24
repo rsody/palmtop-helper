@@ -41,7 +41,8 @@ if [ -n "$old" ]; then
 fi
 /usr/bin/perl "$DIR/helper.pl" >> "$DIR/helper.log" 2>&1 &
 lpid=$!
-trap 'kill $lpid $pid 2>/dev/null; exit 0' TERM INT
+cpid=""
+trap 'kill $lpid $pid $cpid 2>/dev/null; exit 0' TERM INT
 while :; do
   if [ $((n % 5)) -eq 0 ]; then
     ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && lid=closed || lid=open
@@ -50,6 +51,10 @@ while :; do
   [ $((n % 600)) -eq 0 ] && { trim "$DIR/run.log"; trim "$DIR/helper.log"; trim "$DIR/client.log"; }
   n=$((n + 1))
   readgeom
+  # A sleeping display draws nothing, and with the lid closed it falls asleep again within seconds:
+  # hold it awake for as long as the app is talking to us or somebody is watching.
+  if viewer || appseen; then kill -0 "$cpid" 2>/dev/null || { /usr/bin/caffeinate -d -u -t 7200 & cpid=$!; }
+  elif [ -n "$cpid" ]; then kill "$cpid" 2>/dev/null; cpid=""; fi
   if [ $lid = closed ]; then need=1; word=closed
   elif [ -f "$DIR/nomirror" ]; then need=0; word=open
   else
