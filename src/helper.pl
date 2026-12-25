@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # Helper line for the phone app, TCP 5999. One text command per line, one reply line.
-#   state                         -> ok orient= w= h= lid=closed|mirror|open ready= ime=abc|other viewers=N locked=0|1 v=3
+#   state                         -> ok orient= w= h= lid=closed|mirror|open ready= ime=abc|other viewers=N locked=0|1 other=0|1 v=3
 #   geom <portrait|landscape> <long> <short>   (points)  -> ok
 #   paste <base64 utf-8>          -> ok   (puts the text on the clipboard; the app then sends Cmd+V)
 #   log <text>                    -> ok   (appended to client.log)
@@ -56,6 +56,17 @@ sub locked {
     }
     $locked;
 }
+my ($other, $other_at) = (0, 0);
+# Another account holds the screen (fast user switching): our session is in the background, where
+# new displays never come up, so the app would get a stale, wrong-shaped picture.
+sub other {
+    if (time - $other_at > 5) {
+        my $u = `/usr/bin/stat -f%Su /dev/console 2>/dev/null`; chomp $u;
+        my $me = getpwuid($<);
+        $other = ($u ne '' && $u ne 'root' && $u ne $me) ? 1 : 0; $other_at = time;
+    }
+    $other;
+}
 sub viewers {
     if (time - $viewers_at > 1) {
         my $n = 0; for (`netstat -an -p tcp 2>/dev/null`) { $n++ if /[.]5900\s/ && /ESTABLISHED/ }
@@ -80,7 +91,7 @@ sub handle {
     wake() if $line eq 'state' || $line =~ /^geom /;
     if ($line eq 'state') {
         my $st = slurp("$D/state") || 'orient=landscape w=0 h=0 lid=unknown ready=0';
-        return "ok $st ime=" . ime() . " viewers=" . viewers() . " locked=" . locked() . " v=3";
+        return "ok $st ime=" . ime() . " viewers=" . viewers() . " locked=" . locked() . " other=" . other() . " v=3";
     }
     if ($line =~ /^geom (portrait|landscape) (\d{3,4}) (\d{3,4})$/) {
         put("$D/geom", "$1 $2 $3"); note("$peer geom $1 $2 $3"); return 'ok';
