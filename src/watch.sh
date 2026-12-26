@@ -9,10 +9,16 @@
 #     off: the app then gets the Mac's regular screen.
 # The state file tells the app what is on screen now.
 LONG=1170; SHORT=540      # used until the app asks for something else; pixels are 2x
-DIR="$HOME/.palmtop"; BIN="$DIR/palmtopd"
+# Programs sit next to this script; what is kept per account (state, logs, the asked shape) is in
+# ~/.palmtop. Installed for one account the two are the same folder. Installed for all accounts
+# (under /Library) a copy of this script runs in every logged-in account, and only the copy of the
+# account that has the screen works: a display made from a background account never comes up.
+PROG=$(cd "$(dirname "$0")" && pwd); DIR="$HOME/.palmtop"; BIN="$PROG/palmtopd"; ME=$(id -un); MYID=$(id -u)
+mkdir -p "$DIR"
+case "$PROG" in /Library/*) ALL=1;; *) ALL=0;; esac
 viewer() { netstat -an -p tcp | grep '[.]5900 ' | grep -q ESTABLISHED; }
 appseen() { [ -n "$(find "$DIR/seen" -mtime -15s 2>/dev/null)" ]; }   # helper.pl touches it on every request
-hidpi() { /bin/sh "$DIR/hidpi.sh" "$1" "$2"; }
+hidpi() { /bin/sh "$PROG/hidpi.sh" "$1" "$2"; }
 trim() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000000 ] && tail -c 200000 "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
 num() { case "$1" in ''|*[!0-9]*) echo "$2";; *) if [ "$1" -ge "$3" ] && [ "$1" -le "$4" ]; then echo "$1"; else echo "$2"; fi;; esac; }
 readgeom() {
@@ -32,21 +38,30 @@ state() {
 pid=""; cur=""; lid=""; n=0; CO=landscape; CW=0; CH=0; hok=0; idle=0
 # A display left running by an earlier copy of this script is kept as it is, so restarting the
 # script does not blank the screen.
-pkill -f "$DIR/helper.pl" 2>/dev/null
-old=$(pgrep -f "$BIN display [0-9]" | head -1)
+pkill -U "$MYID" -f "$PROG/helper.pl" 2>/dev/null
+old=$(pgrep -U "$MYID" -f "$BIN display [0-9]" | head -1)
 if [ -n "$old" ]; then
   set -- $(ps -o args= -p "$old")
   pid=$old; CW=$3; CH=$4
   if [ "$CW" -lt "$CH" ]; then CO=portrait; cur="portrait $CH $CW"; else CO=landscape; cur="landscape $CW $CH"; fi
 fi
-/usr/bin/perl "$DIR/helper.pl" >> "$DIR/helper.log" 2>&1 &
-lpid=$!
-cpid=""
+lpid=""; cpid=""; away=0
+listen() { /usr/bin/perl "$PROG/helper.pl" >> "$DIR/helper.log" 2>&1 & lpid=$!; }
+[ $ALL = 1 ] || listen
 trap 'kill $lpid $pid $cpid 2>/dev/null; exit 0' TERM INT
 while :; do
   if [ $((n % 5)) -eq 0 ]; then
     ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && lid=closed || lid=open
-    kill -0 $lpid 2>/dev/null || { /usr/bin/perl "$DIR/helper.pl" >> "$DIR/helper.log" 2>&1 & lpid=$!; }
+    con=$(stat -f%Su /dev/console 2>/dev/null)
+    if [ $ALL = 1 ] && [ -n "$con" ] && [ "$con" != root ] && [ "$con" != "$ME" ]; then away=1; else away=0; fi
+    [ $away = 1 ] || kill -0 "$lpid" 2>/dev/null || listen
+  fi
+  if [ $away = 1 ]; then
+    # another account has the screen: its own copy serves the app, this one lets go of everything
+    [ -n "$pid" ] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=""; cur=""; }
+    [ -n "$lpid" ] && { kill "$lpid" 2>/dev/null; lpid=""; }
+    [ -n "$cpid" ] && { kill "$cpid" 2>/dev/null; cpid=""; }
+    state $CO 0 0 away 0; n=$((n + 1)); sleep 1; continue
   fi
   [ $((n % 600)) -eq 0 ] && { trim "$DIR/run.log"; trim "$DIR/helper.log"; trim "$DIR/client.log"; }
   n=$((n + 1))

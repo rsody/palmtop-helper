@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # Helper line for the phone app, TCP 5999. One text command per line, one reply line.
-#   state                         -> ok orient= w= h= lid=closed|mirror|open ready= ime=abc|other viewers=N locked=0|1 other=0|1 v=3
+#   state                         -> ok orient= w= h= lid=closed|mirror|open ready= ime=abc|other viewers=N locked=0|1 other=0|1 console=0|1 v=3
 #   geom <portrait|landscape> <long> <short>   (points)  -> ok
 #   paste <base64 utf-8>          -> ok   (puts the text on the clipboard; the app then sends Cmd+V)
 #   log <text>                    -> ok   (appended to client.log)
@@ -67,6 +67,17 @@ sub other {
     }
     $other;
 }
+# 0 when this login session is not the one on the Mac's real screen (a remote-only session, or one
+# pushed to the background): the phone-shaped display cannot attach there.
+my ($console, $console_at) = (1, 0);
+sub console {
+    if (time - $console_at > 5) {
+        (my $dir = $0) =~ s{/[^/]*$}{};
+        my $o = `"$dir/palmtopd" session 2>/dev/null`;
+        $console = ($o =~ /console=0/) ? 0 : 1; $console_at = time;
+    }
+    $console;
+}
 sub viewers {
     if (time - $viewers_at > 1) {
         my $n = 0; for (`netstat -an -p tcp 2>/dev/null`) { $n++ if /[.]5900\s/ && /ESTABLISHED/ }
@@ -91,7 +102,7 @@ sub handle {
     wake() if $line eq 'state' || $line =~ /^geom /;
     if ($line eq 'state') {
         my $st = slurp("$D/state") || 'orient=landscape w=0 h=0 lid=unknown ready=0';
-        return "ok $st ime=" . ime() . " viewers=" . viewers() . " locked=" . locked() . " other=" . other() . " v=3";
+        return "ok $st ime=" . ime() . " viewers=" . viewers() . " locked=" . locked() . " other=" . other() . " console=" . console() . " v=3";
     }
     if ($line =~ /^geom (portrait|landscape) (\d{3,4}) (\d{3,4})$/) {
         put("$D/geom", "$1 $2 $3"); note("$peer geom $1 $2 $3"); return 'ok';

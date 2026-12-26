@@ -121,7 +121,20 @@ int main(int argc, const char *argv[]) {
             if (!strcmp(argv[1], "display")) return vdisplay((unsigned int)w, (unsigned int)h);
             if (!strcmp(argv[1], "setmode")) return set2x((size_t)w, (size_t)h);
         }
-        fprintf(stderr, "usage: palmtopd display|setmode WIDTH HEIGHT\n");
+        if (argc == 2 && !strcmp(argv[1], "session")) {
+            // Is this login session the one on the Mac's real screen? A session macOS makes for a remote
+            // login while another account holds the screen is not, and virtual displays never attach to it.
+            CFDictionaryRef d = CGSessionCopyCurrentDictionary();
+            int on = 1;
+            if (d) {
+                CFBooleanRef v = CFDictionaryGetValue(d, kCGSessionOnConsoleKey);
+                if (v) on = CFBooleanGetValue(v) ? 1 : 0;
+                CFRelease(d);
+            }   // no session dictionary (ssh, a daemon): unknown, so say nothing is wrong
+            printf("console=%d\n", on);
+            return 0;
+        }
+        fprintf(stderr, "usage: palmtopd display|setmode WIDTH HEIGHT | session\n");
         return 2;
     }
 }
