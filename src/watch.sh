@@ -53,7 +53,12 @@ while :; do
   if [ $((n % 5)) -eq 0 ]; then
     ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && lid=closed || lid=open
     con=$(stat -f%Su /dev/console 2>/dev/null)
-    if [ $ALL = 1 ] && [ -n "$con" ] && [ "$con" != root ] && [ "$con" != "$ME" ]; then away=1; else away=0; fi
+    # Another account has the screen. Installed for everyone: its copy of this script serves the app. Installed per
+    # account: let go only if that account runs its own helper, which needs the port this one holds.
+    away=0
+    if [ -n "$con" ] && [ "$con" != root ] && [ "$con" != "$ME" ]; then
+      if [ $ALL = 1 ] || pgrep -u "$con" -f '/\.palmtop/watch\.sh' >/dev/null 2>&1; then away=1; fi
+    fi
     [ $away = 1 ] || kill -0 "$lpid" 2>/dev/null || listen
   fi
   if [ $away = 1 ]; then
