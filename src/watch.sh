@@ -7,6 +7,8 @@
 #   otherwise (lid open, or a desktop Mac): the display exists only while the app is connected,
 #     and the Mac's own screens mirror it for that time. The file ~/.palmtop/nomirror turns this
 #     off: the app then gets the Mac's regular screen.
+#   lid just opened: somebody is at the MacBook, so its own screen comes back at once and is left
+#     alone until the app has been gone for a while (palmtopd also ends itself on that event).
 # The state file tells the app what is on screen now.
 LONG=1170; SHORT=540      # used until the app asks for something else; pixels are 2x
 # Programs sit next to this script; what is kept per account (state, logs, the asked shape) is in
@@ -18,6 +20,7 @@ mkdir -p "$DIR"
 case "$PROG" in /Library/*) ALL=1;; *) ALL=0;; esac
 viewer() { netstat -an -p tcp | grep '[.]5900 ' | grep -q ESTABLISHED; }
 appseen() { [ -n "$(find "$DIR/seen" -mtime -15s 2>/dev/null)" ]; }   # helper.pl touches it on every request
+lidnow() { ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && echo closed || echo open; }
 hidpi() { /bin/sh "$PROG/hidpi.sh" "$1" "$2"; }
 trim() { [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000000 ] && tail -c 200000 "$1" > "$1.tmp" && mv "$1.tmp" "$1"; }
 num() { case "$1" in ''|*[!0-9]*) echo "$2";; *) if [ "$1" -ge "$3" ] && [ "$1" -le "$4" ]; then echo "$1"; else echo "$2"; fi;; esac; }
@@ -35,7 +38,7 @@ state() {
   echo "$new" > "$DIR/state.tmp" && mv "$DIR/state.tmp" "$DIR/state"; last=$new
 }
 [ -f "$DIR/geom" ] || echo "landscape $LONG $SHORT" > "$DIR/geom"
-pid=""; cur=""; lid=""; n=0; CO=landscape; CW=0; CH=0; hok=0; idle=0
+pid=""; cur=""; lid=""; n=0; CO=landscape; CW=0; CH=0; hok=0; idle=99; hold=0; quiet=0
 # A display left running by an earlier copy of this script is kept as it is, so restarting the
 # script does not blank the screen.
 pkill -U "$MYID" -f "$PROG/helper.pl" 2>/dev/null
@@ -50,8 +53,9 @@ listen() { /usr/bin/perl "$PROG/helper.pl" >> "$DIR/helper.log" 2>&1 & lpid=$!; 
 [ $ALL = 1 ] || listen
 trap 'kill $lpid $pid $cpid 2>/dev/null; exit 0' TERM INT
 while :; do
+  was=$lid; lid=$(lidnow)
+  if [ "$was" = closed ] && [ $lid = open ]; then hold=1; quiet=0; fi
   if [ $((n % 5)) -eq 0 ]; then
-    ioreg -r -k AppleClamshellState -d 4 | grep -q '"AppleClamshellState" = Yes' && lid=closed || lid=open
     con=$(stat -f%Su /dev/console 2>/dev/null)
     # Another account has the screen. Installed for everyone: its copy of this script serves the app. Installed per
     # account: let go only if that account runs its own helper, which needs the port this one holds.
@@ -75,7 +79,12 @@ while :; do
   # hold it awake for as long as the app is talking to us or somebody is watching.
   if viewer || appseen; then kill -0 "$cpid" 2>/dev/null || { /usr/bin/caffeinate -d -u -t 7200 & cpid=$!; }
   elif [ -n "$cpid" ]; then kill "$cpid" 2>/dev/null; cpid=""; fi
-  if [ $lid = closed ]; then need=1; word=closed
+  if [ $hold = 1 ]; then
+    if viewer || appseen; then quiet=0; else quiet=$((quiet + 1)); fi
+    [ $quiet -ge 20 ] && hold=0
+  fi
+  if [ $lid = closed ]; then need=1; word=closed; idle=99; hold=0
+  elif [ $hold = 1 ]; then need=0; word=open; idle=99
   elif [ -f "$DIR/nomirror" ]; then need=0; word=open
   else
     # Kept for a few seconds after the viewer goes: the app reconnects when the shape changes.

@@ -1,9 +1,13 @@
 // palmtopd: the Mac side of Palmtop VNC that needs compiled code.
 //   palmtopd display WIDTH HEIGHT   make a 2x virtual display of that many points, mirror every
 //                                   other display onto it, keep it until the process is ended
+//                                   or the MacBook's lid is opened
 //   palmtopd setmode WIDTH HEIGHT   put the display that offers a WIDTHxHEIGHT 2x mode into it
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <IOKit/IOKitLib.h>
+#import <IOKit/IOMessage.h>
+#import <IOKit/pwr_mgt/IOPM.h>
 
 @interface CGVirtualDisplayMode : NSObject
 - (instancetype)initWithWidth:(NSUInteger)width height:(NSUInteger)height refreshRate:(double)refreshRate;
@@ -66,6 +70,37 @@ static int set2x(size_t w, size_t h) {
     return 2;
 }
 
+// Somebody who opens the lid wants the MacBook's own screen, now. The display ends itself the moment
+// the kernel reports the lid going from shut to open; waiting for watch.sh to notice would leave the
+// real screen mirroring a phone shape for seconds.
+static int lidShut = -1;   // -1: no lid (a desktop Mac)
+static int readLid(void) {
+    io_service_t pm = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
+    if (!pm) return -1;
+    CFTypeRef v = IORegistryEntryCreateCFProperty(pm, CFSTR("AppleClamshellState"), kCFAllocatorDefault, 0);
+    IOObjectRelease(pm);
+    int r = v && CFGetTypeID(v) == CFBooleanGetTypeID() ? (CFBooleanGetValue(v) ? 1 : 0) : -1;
+    if (v) CFRelease(v);
+    return r;
+}
+static void lidChanged(void *ctx, io_service_t s, natural_t type, void *arg) {
+    if (type != kIOPMMessageClamshellStateChange) return;
+    int now = ((uintptr_t)arg & kClamshellStateBit) ? 1 : 0;
+    if (lidShut == 1 && now == 0) { printf("lid opened, display let go\n"); fflush(stdout); exit(0); }
+    lidShut = now;
+}
+static void watchLid(void) {
+    static io_object_t note;
+    lidShut = readLid();
+    if (lidShut < 0) return;
+    io_service_t pm = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"));
+    IONotificationPortRef port = IONotificationPortCreate(kIOMainPortDefault);
+    IONotificationPortSetDispatchQueue(port, dispatch_get_main_queue());
+    kern_return_t e = IOServiceAddInterestNotification(port, pm, kIOGeneralInterest, lidChanged, NULL, &note);
+    if (e) { printf("lid notification failed: %x\n", e); fflush(stdout); }
+    IOObjectRelease(pm);
+}
+
 static int vdisplay(unsigned int w, unsigned int h) {
     CGVirtualDisplayDescriptor *d = [[CGVirtualDisplayDescriptor alloc] init];
     d.name = @"Palmtop";
@@ -90,6 +125,7 @@ static int vdisplay(unsigned int w, unsigned int h) {
     if (![vd applySettings:s]) { fprintf(stderr, "applySettings failed\n"); return 1; }
     CGDirectDisplayID vid = vd.displayID;
     printf("created display %u (%ux%u pt)\n", vid, w, h); fflush(stdout);
+    watchLid();
 
     // Give WindowServer a moment, then mirror all other displays onto ours. The configuration is
     // for this session only: when the process ends the display goes and macOS puts the rest back.

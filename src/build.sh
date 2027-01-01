@@ -4,7 +4,7 @@
 set -e
 VER=${1:?version}
 cd "$(dirname "$0")"; rm -rf out; mkdir -p out/pack
-clang -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -framework Cocoa -o out/pack/palmtopd palmtopd.m
+clang -O2 -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 -framework Cocoa -framework IOKit -o out/pack/palmtopd palmtopd.m
 codesign --force -s - out/pack/palmtopd
 cp watch.sh hidpi.sh helper.pl uninstall.sh out/pack/
 chmod 755 out/pack/*
